@@ -1,0 +1,878 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>The Second Stage of Buddha’s Awakening</title>
+  <style>
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #070914;
+    }
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100dvh;
+      user-select: none;
+      touch-action: none;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="scene" role="img" aria-label="Buddha attaining enlightenment under the Bodhi tree in ASCII art"></canvas>
+  <script>
+    const TAU = Math.PI * 2;
+    const WHITE = [255, 250, 235];
+    const GOLD = [255, 206, 98];
+    const AMBER = [228, 152, 58];
+    const LOTUS_PINK = [238, 146, 178];
+    const LOTUS_DEEP = [178, 86, 128];
+    const BARK = [126, 92, 64];
+    const LEAF_DARK = [26, 88, 56];
+    const LEAF_LIGHT = [76, 178, 108];
+
+    // 不同材质对应不同的字符密度阶梯（从暗部到高光）
+    const GLYPHS = [
+      '|!#H',           // TRUNK
+      '.,;~oO@W',       // LEAF
+      '.:-=+*#%@',      // ROBE / GOLD BODY
+      '.,-~+*O0',       // LOTUS
+      '.+*%#@',         // HALO
+      ':+*.'            // DEW / PETAL
+    ];
+    const TRUNK = 0, LEAF = 1, GOLD_BODY = 2, LOTUS = 3, HALO = 4, PETAL = 5;
+
+    // 证悟时间轴（秒）
+    const LOTUS_AT = 1.2;
+    const BUDDHA_AT = 2.0;
+    const TREE_AT = 2.8;
+    const TREE_GROWTH = 3.6;
+    const HALO_AT = 7.4;
+    const LIGHT_AT = 8.0;
+    const MESSAGE_AT = 9.4;
+    
+    const EYE = 7.8;
+    const LOOK = 1.22;
+
+    const clamp = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+    const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+
+    function hash(a, b = 0) {
+      const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453;
+      return s - Math.floor(s);
+    }
+
+    function noise(x, y) {
+      const ix = Math.floor(x), iy = Math.floor(y);
+      const fx = x - ix, fy = y - iy;
+      const sx = fx * fx * (3 - 2 * fx);
+      const sy = fy * fy * (3 - 2 * fy);
+      const top = hash(ix, iy) + (hash(ix + 1, iy) - hash(ix, iy)) * sx;
+      const bottom = hash(ix, iy + 1) + (hash(ix + 1, iy + 1) - hash(ix, iy + 1)) * sx;
+      return top + (bottom - top) * sy;
+    }
+
+    function spring(t) {
+      return t <= 0 ? 0 : t >= 1 ? 1 : 1 + 2.5 * (t - 1) ** 3 + 1.5 * (t - 1) ** 2;
+    }
+
+    function random(seed) {
+      let a = Math.imul(seed + 17, 0x9e3779b1);
+      return () => {
+        a = (a + 0x6d2b79f5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+
+    // 远景丘陵轮廓
+    function hills(x) {
+      return 0.16 + 0.11 * Math.sin(x * 1.1 + 0.6) + 0.06 * Math.sin(x * 2.7 - 0.8);
+    }
+
+    function sculptBuddha(rand, emit) {
+      const parts = [];
+      // 胶囊体：两端半径可不同；skin 表示裸露肌肤
+      const cap = (a, b, r1, r2, skin = false) => parts.push({ a, b, r1, r2, skin });
+      const ball = (c, r, skin = false) => parts.push({ c, r, skin });
+      for (const m of [-1, 1]) {
+        cap([m * 0.1, 0.34, 0], [m * 0.46, 0.27, 0.13], 0.12, 0.09);      // 大腿
+        cap([m * 0.46, 0.27, 0.13], [-m * 0.1, 0.23, 0.29 + m * 0.02], 0.085, 0.05); // 交叠小腿
+        cap([m * 0.128, 1.21, 0], [m * 0.138, 1.075, 0.005], 0.022, 0.019, true); // 垂肩耳
+      }
+      ball([0, 0.27, 0.07], [0.33, 0.09, 0.23]);
+      cap([0, 0.36, 0], [0, 0.66, 0], 0.15, 0.125, true);                 // 腰
+      ball([0, 0.76, 0], [0.205, 0.18, 0.125], true);                     // 胸
+      cap([-0.23, 0.87, 0], [0.23, 0.87, 0], 0.072, 0.072, true);         // 肩
+      // 右臂（画面左侧）：触地印
+      cap([-0.27, 0.85, 0], [-0.37, 0.57, 0.07], 0.068, 0.048, true);
+      cap([-0.37, 0.57, 0.07], [-0.43, 0.37, 0.27], 0.048, 0.03, true);
+      cap([-0.43, 0.37, 0.28], [-0.44, 0.15, 0.39], 0.034, 0.017, true);
+      // 左臂：禅定印
+      cap([0.27, 0.85, 0], [0.35, 0.55, 0.08], 0.07, 0.052);
+      cap([0.35, 0.55, 0.08], [0.11, 0.4, 0.27], 0.05, 0.032);
+      ball([0, 0.39, 0.3], [0.13, 0.032, 0.07], true);
+      cap([0, 0.93, 0], [0, 1.07, 0.005], 0.062, 0.058, true);            // 颈
+      ball([0, 1.2, 0.01], [0.122, 0.152, 0.128], true);                  // 头
+      ball([0, 1.345, -0.01], [0.07, 0.065, 0.07]);                       // 肉髻
+      cap([0, 1.4, -0.01], [0, 1.49, -0.01], 0.025, 0.004, true);         // 顶焰
+      cap([0, 1.215, 0.128], [0, 1.17, 0.146], 0.01, 0.018, true);        // 鼻
+
+      const dist = (q, x, y, z) => {
+        if (q.c) {
+          const [rx, ry, rz] = q.r, dx = x - q.c[0], dy = y - q.c[1], dz = z - q.c[2];
+          const k0 = Math.hypot(dx / rx, dy / ry, dz / rz);
+          const k1 = Math.hypot(dx / (rx * rx), dy / (ry * ry), dz / (rz * rz));
+          return k1 ? k0 * (k0 - 1) / k1 : -Math.min(rx, ry, rz);
+        }
+        const [ax, ay, az] = q.a, bx = q.b[0] - ax, by = q.b[1] - ay, bz = q.b[2] - az;
+        const t = clamp(((x - ax) * bx + (y - ay) * by + (z - az) * bz) / (bx * bx + by * by + bz * bz));
+        return Math.hypot(x - ax - bx * t, y - ay - by * t, z - az - bz * t) - q.r1 - (q.r2 - q.r1) * t;
+      };
+      const K = 0.025;
+      const field = (x, y, z) => {
+        let d = 9;
+        for (const q of parts) {
+          const e = dist(q, x, y, z), h = Math.max(K - Math.abs(d - e), 0) / K;
+          d = Math.min(d, e) - h * h * K * 0.25;
+        }
+        return d;
+      };
+      // 按表面积分配采样点
+      const area = parts.map((q) => q.c
+        ? 4.2 * (q.r[0] * q.r[1] + q.r[1] * q.r[2] + q.r[0] * q.r[2])
+        : 6.28 * (q.r1 + q.r2) / 2 * (Math.hypot(q.b[0] - q.a[0], q.b[1] - q.a[1], q.b[2] - q.a[2]) + q.r1 + q.r2));
+      const total = area.reduce((m, v) => m + v, 0);
+      const E = 0.004;
+      parts.forEach((q, j) => {
+        const count = Math.ceil(16000 * area[j] / total) + (q.c && q.c[1] === 1.2 ? 1800 : 0);
+        for (let i = 0; i < count; i++) {
+          const u = rand() * 2 - 1, v = rand() * TAU, w = Math.sqrt(1 - u * u);
+          const dir = [w * Math.cos(v), u, w * Math.sin(v)];
+          const t = rand();
+          const p = q.c ? dir.map((n, k) => q.c[k] + n * q.r[k])
+            : dir.map((n, k) => q.a[k] + (q.b[k] - q.a[k]) * t + n * (q.r1 + (q.r2 - q.r1) * t));
+          let n = dir, d = 0;
+          for (let step = 0; step < 4; step++) {
+            const [x, y, z] = p;
+            d = field(x, y, z);
+            const g = [field(x + E, y, z) - d, field(x, y + E, z) - d, field(x, y, z + E) - d];
+            const len = Math.hypot(...g) || 1;
+            n = g.map((c) => c / len);
+            for (let k = 0; k < 3; k++) p[k] -= n[k] * d;
+          }
+          if (Math.abs(field(...p)) > 0.006) continue;
+          paint(q, p, n);
+        }
+      });
+
+      // 上色：金肤、赭红袈裟（袒右肩）、青螺发、低垂的眼眉
+      function paint(q, p, n) {
+        const [x, y, z] = p, ax = Math.abs(x);
+        let col = [255, 210, 118], shade = 1;
+        const head = y > 1.04 && ax < 0.17;
+        if (head) {
+          if ((y > 1.272 - 1.2 * x * x && y < 1.41) || (z < -0.04 && y > 1.13 && ax < 0.12)) {
+            col = [70, 90, 160];
+            shade = hash(Math.round(x * 45), Math.round(y * 45) + Math.round(z * 45) * 7) > 0.5 ? 1.2 : 0.65;
+          } else if (z > 0.07) {
+            const e = ax - 0.052;
+            if (ax > 0.022 && ax < 0.085 && Math.abs(y - (1.2 - 7 * e * e)) < 0.009) shade = 0.22;
+            else if (ax > 0.012 && ax < 0.09 && Math.abs(y - (1.238 - 7 * e * e)) < 0.007) shade = 0.4;
+            else if (ax < 0.042 && Math.abs(y - (1.128 + 5 * x * x)) < 0.009) { col = [190, 80, 60]; shade = 0.8; }
+            else if (Math.hypot(x, y - 1.248) < 0.012) { col = WHITE; shade = 1.4; }
+          }
+        } else {
+          const hem = 0.7 + (x + 0.2) * 0.55;
+          const robe = !q.skin ? true : y < hem && x > -0.21 && y > 0.45;
+          if (robe) {
+            col = [222, 112, 40];
+            const fold = y < 0.4 ? Math.sin(Math.hypot(x, z - 0.45) * 75) : Math.sin((y - x * 0.75) * 70);
+            shade = fold > 0.55 ? 0.62 : 1;
+            if (y > 0.45 && Math.abs(y - hem) < 0.022) { col = GOLD; shade = 1.3; }
+          }
+        }
+        emit(p, n, col, shade);
+      }
+    }
+
+    /**
+     * 构建 3D 点云场景：莲台、佛陀（跏趺坐）、菩提树（主干/气根/伞状枝叶）、头光与背光
+     */
+    function buildScene(seed = 108) {
+      const rand = random(seed);
+      const jitter = (a) => (rand() + rand() - 1) * a;
+      const data = [];
+      const stuff = [];
+      const parts = [];
+
+      const part = (born, entrance, at, fill) => {
+        const from = stuff.length;
+        fill();
+        parts.push({ ...at, from, to: stuff.length, born, entrance });
+      };
+
+      const add = (x, y, z, nx, ny, nz, color, shade, material) => {
+        const n = Math.hypot(nx, ny, nz) || 1;
+        data.push(x, y, z, nx / n, ny / n, nz / n, color[0] * shade, color[1] * shade, color[2] * shade);
+        stuff.push(material);
+      };
+
+      const ellipsoid = (cx, cy, cz, rx, ry, rz, count, color, material, shade = 1) => {
+        for (let i = 0; i < count; i++) {
+          const ny = 1 - (2 * (i + 0.5)) / count;
+          const r = Math.sqrt(1 - ny * ny);
+          const a = i * 2.39996;
+          const nx = Math.cos(a) * r;
+          const nz = Math.sin(a) * r;
+          add(cx + nx * rx, cy + ny * ry, cz + nz * rz, nx, ny, nz, color, shade, material);
+        }
+      };
+
+      // 1. 莲花宝座（双层莲瓣）
+      part(LOTUS_AT, 'pop', { x: 0, y: 0.14, z: 0 }, () => {
+        // 底座圆盘
+        for (let i = 0; i < 650; i++) {
+          const a = rand() * TAU;
+          const r = Math.sqrt(rand()) * 0.62;
+          const y = 0.04 + (1 - r / 0.62) * 0.1;
+          add(Math.cos(a) * r, y, Math.sin(a) * r, Math.cos(a) * 0.25, 0.95, Math.sin(a) * 0.25, mix(LOTUS_DEEP, LOTUS_PINK, r / 0.62), 0.9, LOTUS);
+        }
+        // 两圈仰莲瓣
+        for (let ring = 0; ring < 2; ring++) {
+          const count = ring === 0 ? 12 : 16;
+          const baseR = ring === 0 ? 0.5 : 0.62;
+          const tilt = ring === 0 ? 0.18 : 0.1;
+          const phase = ring * (Math.PI / count);
+          for (let p = 0; p < count; p++) {
+            const ang = (TAU * p) / count + phase;
+            const cos = Math.cos(ang), sin = Math.sin(ang);
+            for (let k = 0; k < 120; k++) {
+              const s = rand(); // 0 根部 -> 1 瓣尖
+              const w = (rand() * 2 - 1) * Math.sin(s * Math.PI) * 0.14;
+              const r = baseR + s * 0.18 - ring * 0.04;
+              const y = 0.08 + s * tilt;
+              const px = cos * r - sin * w;
+              const pz = sin * r + cos * w;
+              const col = mix(LOTUS_DEEP, mix(LOTUS_PINK, WHITE, 0.35), s);
+              add(px, y, pz, cos * 0.7, 0.6 + s * 0.4, sin * 0.7, col, 0.8 + s * 0.35, LOTUS);
+            }
+          }
+        }
+      });
+
+      // 2. 佛陀金身：有向距离场(SDF)雕塑，部件平滑融合为一体
+      const LIFT = 0.14;
+      part(BUDDHA_AT, 'grow', { x: 0, y: 0.24, z: 0 }, () => sculptBuddha(rand, (p, n, col, shade) =>
+        add(p[0], p[1] + LIFT, p[2], n[0], n[1], n[2], col, shade, GOLD_BODY)));
+
+      // 3. 菩提树主干（置于佛陀身后 z = -0.52，略微前倾成庇护之势）
+      const treeZ = -0.55;
+      part(TREE_AT, 'grow', { x: 0, y: 0, z: treeZ }, () => {
+        // 主干
+        for (let i = 0; i < 2400; i++) {
+          const t = rand(); // 0 根 -> 1 树冠分叉处
+          const y = t * 1.95;
+          const baseR = 0.24 * (1 - 0.52 * t) + (t < 0.18 ? (0.18 - t) * 1.2 : 0);
+          const a = rand() * TAU;
+          const curveZ = treeZ + Math.sin(t * Math.PI * 0.9) * 0.18;
+          const curveX = Math.sin(t * 2.1) * 0.07;
+          add(
+            curveX + Math.cos(a) * baseR,
+            y,
+            curveZ + Math.sin(a) * baseR,
+            Math.cos(a),
+            0.12,
+            Math.sin(a),
+            mix([42, 30, 26], BARK, 0.2 + 0.55 * t),
+            0.78 + 0.25 * rand(),
+            TRUNK
+          );
+        }
+        // 气根与板根（菩提树特色）
+        for (let r = 0; r < 6; r++) {
+          const ang = (TAU * r) / 6 + 0.3;
+          const cos = Math.cos(ang), sin = Math.sin(ang);
+          for (let k = 0; k < 160; k++) {
+            const s = rand();
+            const rr = 0.16 + s * 0.72;
+            const y = 0.52 * (1 - s) ** 1.7 + jitter(0.03);
+            add(cos * rr, Math.max(0, y), treeZ + sin * rr, cos * 0.6, 0.7, sin * 0.6, BARK, 0.7, TRUNK);
+          }
+        }
+      });
+
+      // 4. 伞状大枝与菩提叶冠（向四周与佛陀上方伸展，形成如盖的绿荫）
+      const branches = 9;
+      for (let b = 0; b < branches; b++) {
+        const ang = (TAU * b) / branches + (rand() - 0.5) * 0.25;
+        const len = 1.15 + rand() * 0.55;
+        const lift = 0.7 + rand() * 0.45;
+        const cos = Math.cos(ang), sin = Math.sin(ang);
+        const startY = 1.65 + rand() * 0.32;
+
+        part(TREE_AT + 0.5 + (b / branches) * TREE_GROWTH * 0.65, 'grow', { x: 0, y: startY, z: treeZ + 0.1 }, () => {
+          // 枝干
+          for (let i = 0; i < 240; i++) {
+            const s = rand();
+            const x = cos * len * s;
+            const z = treeZ + 0.1 + sin * len * s;
+            const y = startY + lift * Math.sin(s * Math.PI * 0.62) - 0.18 * s * s;
+            const r = 0.065 * (1 - 0.72 * s);
+            const pa = rand() * TAU;
+            add(x + Math.cos(pa) * r, y + Math.sin(pa) * r, z + Math.sin(pa) * r, Math.cos(pa), 0.3, Math.sin(pa), BARK, 0.72, TRUNK);
+          }
+          // 枝端簇拥的菩提叶
+          const clusters = 5;
+          for (let c = 0; c < clusters; c++) {
+            const cs = 0.42 + (c / clusters) * 0.6;
+            const cx = cos * len * cs + jitter(0.28);
+            const cz = treeZ + 0.1 + sin * len * cs + jitter(0.28);
+            const cy = startY + lift * Math.sin(cs * Math.PI * 0.62) + 0.12 + jitter(0.18);
+            const cr = 0.28 + rand() * 0.22;
+            for (let k = 0; k < 220; k++) {
+              const u = rand() * TAU;
+              const v = Math.acos(2 * rand() - 1);
+              const rr = cr * (0.45 + 0.55 * Math.pow(rand(), 0.5));
+              const lx = Math.sin(v) * Math.cos(u) * rr * 1.25;
+              const ly = Math.cos(v) * rr * 0.62;
+              const lz = Math.sin(v) * Math.sin(u) * rr * 1.25;
+              const isGoldLeaf = rand() < 0.08;
+              const col = isGoldLeaf ? GOLD : mix(LEAF_DARK, LEAF_LIGHT, clamp((ly + 0.2) * 1.8 + rand() * 0.2));
+              add(cx + lx, cy + ly, cz + lz, lx, ly + 0.35, lz, col, isGoldLeaf ? 1.15 : 0.45 + 0.65 * clamp(0.5 + ly * 2), isGoldLeaf ? HALO : LEAF);
+            }
+          }
+        });
+      }
+
+      // 顶部中央圆盖树冠
+      part(TREE_AT + TREE_GROWTH * 0.55, 'grow', { x: 0, y: 2.35, z: treeZ }, () => {
+        for (let i = 0; i < 1600; i++) {
+          const u = rand() * TAU;
+          const rr = Math.pow(rand(), 0.55) * 1.48;
+          const arch = Math.cos((rr / 1.5) * (Math.PI / 2)) * 0.55;
+          const x = Math.cos(u) * rr;
+          const z = treeZ + 0.15 + Math.sin(u) * rr * 0.92;
+          const y = 2.2 + arch + jitter(0.14);
+          const col = mix(LEAF_DARK, LEAF_LIGHT, clamp(arch * 1.4 + rand() * 0.3));
+          add(x, y, z, x * 0.2, 0.9, z * 0.2, col, 0.5 + 0.65 * arch + rand() * 0.25, LEAF);
+        }
+      });
+
+      // 5. 脑后头光 & 周身曼荼罗背光（证悟时刻点亮）
+      part(HALO_AT, 'halo', { x: 0, y: 1.18 + LIFT, z: -0.2 }, () => {
+        // 头光（双同心金环）
+        for (const r of [0.34, 0.46]) {
+          for (let i = 0; i < 360; i++) {
+            const a = (TAU * i) / 360;
+            add(Math.cos(a) * r, 1.18 + LIFT + Math.sin(a) * r, -0.2, Math.cos(a) * 0.3, Math.sin(a) * 0.3, 1, r === 0.34 ? WHITE : GOLD, 1.15, HALO);
+          }
+        }
+        // 大背光（椭圆形光轮，包裹全身）
+        for (let i = 0; i < 420; i++) {
+          const a = (TAU * i) / 420;
+          add(Math.cos(a) * 0.68, 0.86 + LIFT + Math.sin(a) * 0.82, -0.26, 0, 0, 1, GOLD, 0.45, HALO);
+        }
+      });
+
+      // 证悟瞬间向外飘散的金色光尘
+      const sparks = Array.from({ length: 160 }, () => {
+        const y = rand() * 2 - 1, a = rand() * TAU, r = Math.sqrt(1 - y * y);
+        return { x: Math.cos(a) * r, y, z: Math.sin(a) * r, pace: 0.6 + rand() * 1.6, life: 1.0 + rand() * 1.8 };
+      });
+
+      return { data: new Float32Array(data), stuff: new Uint8Array(stuff), parts, sparks };
+    }
+
+    function makeGrid(cols, rows) {
+      const size = cols * rows;
+      const canvas = document.createElement('canvas');
+      canvas.width = cols; canvas.height = rows;
+      const wide = document.createElement('canvas');
+      wide.width = Math.max(1, cols >> 3);
+      wide.height = Math.max(1, rows >> 2);
+      const ctx = canvas.getContext('2d');
+      const back = document.createElement('canvas');
+      return {
+        back, backCtx: back.getContext('2d'),
+        ground: new Float32Array(size * 3),
+        turn: 0, cols, rows,
+        depth: new Float32Array(size),
+        sum: new Float32Array(size * 5),
+        material: new Uint8Array(size),
+        light: new Float32Array(size * 3),
+        canvas, ctx, image: ctx.createImageData(cols, rows),
+        wide, wideCtx: wide.getContext('2d'),
+      };
+    }
+
+    function mountBodhiScene(canvas, opts = {}) {
+      const config = {
+        cellSize: 6,
+        speed: 1,
+        message: "Buddha's Enlightenment",
+        seed: 108,
+        petals: 1,
+        interactive: true,
+        ...opts,
+      };
+      const ctx = canvas.getContext('2d');
+      const pointer = { x: 0, y: 0, active: false };
+      let rafId = 0;
+      let disposed = false;
+      let paused = document.hidden;
+      const state = {
+        scene: buildScene(config.seed),
+        grid: null,
+        cells: null,
+        zs: null,
+        colors: new Map(),
+        clock: matchMedia('(prefers-reduced-motion: reduce)').matches ? MESSAGE_AT + 3 : 0,
+        yaw: 0.18,
+        turn: 0,
+        tilt: 0,
+        startTime: performance.now(),
+        lastTime: performance.now(),
+      };
+      state.cells = new Int32Array(state.scene.stuff.length);
+      state.zs = new Float32Array(state.scene.stuff.length);
+
+      const onMove = (e) => {
+        const rect = canvas.getBoundingClientRect();
+        pointer.x = e.clientX - rect.left;
+        pointer.y = e.clientY - rect.top;
+        pointer.active = true;
+      };
+      const onLeave = () => { pointer.active = false; };
+      const onDown = (e) => {
+        onMove(e);
+        if (config.interactive && state.clock > MESSAGE_AT + 2) state.clock = 0;
+      };
+      const onVisibilityChange = () => {
+        paused = document.hidden;
+        if (paused) {
+          if (rafId) cancelAnimationFrame(rafId);
+          rafId = 0;
+        } else if (!disposed && !rafId) {
+          state.lastTime = performance.now();
+          rafId = requestAnimationFrame(tick);
+        }
+      };
+      canvas.addEventListener('pointermove', onMove, { passive: true });
+      canvas.addEventListener('pointerleave', onLeave, { passive: true });
+      canvas.addEventListener('pointerdown', onDown, { passive: true });
+      document.addEventListener('visibilitychange', onVisibilityChange);
+
+      function tick(now) {
+        if (disposed || paused) return;
+        const delta = Math.min((now - state.lastTime) * 0.001, 0.1);
+        state.lastTime = now;
+        const elapsed = (now - state.startTime) * 0.001;
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const width = canvas.clientWidth || window.innerWidth;
+        const height = canvas.clientHeight || window.innerHeight;
+        if (canvas.width !== Math.floor(width * dpr) || canvas.height !== Math.floor(height * dpr)) {
+          canvas.width = Math.floor(width * dpr);
+          canvas.height = Math.floor(height * dpr);
+        }
+
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        const fontPx = config.cellSize;
+        ctx.font = `${fontPx}px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`;
+        ctx.textBaseline = 'top';
+        const cw = ctx.measureText('M').width || fontPx * 0.6;
+        const ch = fontPx * 1.05;
+        const cols = Math.max(24, Math.floor(width / cw));
+        const rows = Math.max(16, Math.floor(height / ch));
+        const left = (width - cols * cw) / 2;
+        const top = (height - rows * ch) / 2;
+
+        if (!state.grid || state.grid.cols !== cols || state.grid.rows !== rows || state.grid.back.width !== canvas.width || state.grid.back.height !== canvas.height) {
+          state.grid = makeGrid(cols, rows);
+          state.grid.back.width = canvas.width;
+          state.grid.back.height = canvas.height;
+        }
+
+        const { scene, grid, cells, zs } = state;
+        const { data, stuff } = scene;
+        const { depth, sum, material, light, ground, backCtx } = grid;
+
+        state.clock += delta * config.speed;
+        const t = state.clock;
+
+        const steer = config.interactive && pointer.active;
+        const ease = Math.min(1, delta * 4);
+        // 缓慢摆动观察，避免转到完全背面
+        const idleYaw = Math.sin(elapsed * 0.22) * 0.15;
+        state.turn += ((steer ? (pointer.x / width - 0.5) * 2.2 : idleYaw) - state.turn) * ease;
+        state.tilt += ((steer ? (pointer.y / height - 0.5) * 0.22 : 0) - state.tilt) * ease;
+        const yaw = state.turn;
+        const cy = Math.cos(yaw), sy = Math.sin(yaw);
+        const cp = Math.cos(0.06 + state.tilt), sp = Math.sin(0.06 + state.tilt);
+
+        const words = config.message.trim();
+        const unit = Math.min(height / (words ? 4.0 : 3.6), width / 3.6);
+        const midX = cols / 2;
+        const midY = (height * (words ? 0.52 : 0.56)) / ch;
+        const perCol = unit / cw, perRow = unit / ch;
+        const lit = clamp((t - LIGHT_AT) / 1.6);
+
+        depth.fill(-Infinity);
+        sum.fill(0);
+        light.fill(0);
+
+        const color = (r, g, b) => {
+          const code = ((r > 255 ? 255 : r) >> 3 << 10) | ((g > 255 ? 255 : g) >> 3 << 5) | ((b > 255 ? 255 : b) >> 3);
+          let value = state.colors.get(code);
+          if (!value) {
+            value = `rgb(${((code >> 10) & 31) * 8 + 4} ${((code >> 5) & 31) * 8 + 4} ${(code & 31) * 8 + 4})`;
+            state.colors.set(code, value);
+          }
+          return value;
+        };
+
+        const shine = (index, r, g, b, k) => {
+          light[index * 3] += r * k;
+          light[index * 3 + 1] += g * k;
+          light[index * 3 + 2] += b * k;
+        };
+
+        const put = (col, row, char, alpha, fill) => {
+          ctx.globalAlpha = alpha;
+          ctx.fillStyle = fill;
+          ctx.fillText(char, left + col * cw, top + row * ch);
+        };
+
+        // 第一遍：投影与深度缓冲
+        for (const item of scene.parts) {
+          const age = t - item.born;
+          if (age < 0) continue;
+          let scale = 1, pc = cy, ps = sy;
+          if (item.entrance === 'grow' || item.entrance === 'pop') scale = spring(age / 0.9);
+          else if (item.entrance === 'halo') {
+            scale = spring(age / 1.1);
+            pc = cy;
+            ps = sy;
+          }
+          const { x: ax, y: ay, z: az } = item;
+          for (let i = item.from, d = item.from * 9; i < item.to; i++, d += 9) {
+            const x = ax + (data[d] - ax) * scale;
+            const y = ay + (data[d + 1] - ay) * scale - LOOK;
+            const z = az + (data[d + 2] - az) * scale;
+            const wx = x * pc + z * ps, wz = z * pc - x * ps;
+            const vz = y * sp + wz * cp, p = EYE / (EYE - vz);
+            const col = Math.floor(midX + wx * p * perCol);
+            const row = Math.floor(midY - (y * cp - wz * sp) * p * perRow);
+            if (col < 0 || row < 0 || col >= cols || row >= rows) { cells[i] = -1; continue; }
+            const index = row * cols + col;
+            cells[i] = index; zs[i] = vz;
+            if (vz > depth[index]) { depth[index] = vz; material[index] = stuff[i]; }
+          }
+        }
+
+        // 第二遍：表面法线光照与颜色累加
+        for (const item of scene.parts) {
+          const age = t - item.born;
+          if (age < 0) continue;
+          const flash = Math.exp(-age * 3.8);
+          const isHalo = item.entrance === 'halo';
+          for (let i = item.from, d = item.from * 9; i < item.to; i++, d += 9) {
+            const index = cells[i];
+            if (index < 0 || zs[i] < depth[index] - 0.07 || stuff[i] !== material[index]) continue;
+            const nx = isHalo ? data[d + 3] : data[d + 3] * cy + data[d + 5] * sy;
+            const nz = isHalo ? Math.abs(data[d + 5]) : data[d + 5] * cy - data[d + 3] * sy;
+            const facing = nx * -0.35 + data[d + 4] * 0.5 + nz * 0.78;
+            const body = stuff[i] === GOLD_BODY;
+            const rim = body ? 0.55 * (1 - Math.min(1, Math.abs(nz))) ** 2 : 0;
+            const level = (isHalo ? 0.6 : body ? 0.24 : 0.36) + (body ? 0.85 : 0.75) * (facing > 0 ? facing : 0) + rim + flash * 0.6;
+            const o = index * 5;
+            sum[o] += data[d + 6] + (255 - data[d + 6]) * flash * 0.5;
+            sum[o + 1] += data[d + 7] + (255 - data[d + 7]) * flash * 0.5;
+            sum[o + 2] += data[d + 8] + (255 - data[d + 8]) * flash * 0.5;
+            sum[o + 3] += level;
+            sum[o + 4]++;
+          }
+        }
+
+        // 背景：破晓前的靛青天幕
+        const horizon = midY - ((EYE * sp) / cp) * perRow;
+        ctx.save();
+        const sky = ctx.createLinearGradient(0, 0, 0, height);
+        const edge = clamp((horizon * ch) / height);
+        sky.addColorStop(0, '#050817');
+        sky.addColorStop(edge, '#162044');
+        sky.addColorStop(edge, '#15182d');
+        sky.addColorStop(1, '#090b16');
+        ctx.fillStyle = sky;
+        ctx.fillRect(0, 0, width, height);
+
+        const ridgeGrad = ctx.createLinearGradient(0, (horizon - perRow * 0.5) * ch, 0, horizon * ch);
+        ridgeGrad.addColorStop(0, 'rgb(8 12 30 / 0.45)');
+        ridgeGrad.addColorStop(1, 'rgb(5 8 18 / 0.95)');
+        ctx.fillStyle = ridgeGrad;
+        ctx.beginPath();
+        ctx.moveTo(0, horizon * ch);
+        for (let x = 0; x <= width + 2; x += 4) ctx.lineTo(x, (horizon - perRow * hills((x - left) / unit)) * ch);
+        ctx.lineTo(width + 2, horizon * ch);
+        ctx.fill();
+        ctx.restore();
+
+        // 交错行重绘星空与大地
+        const every = grid.turn === 0 ? 1 : cols * rows > 24000 ? 4 : cols * rows > 12000 ? 2 : 1;
+        const phase = grid.turn++ % every;
+        backCtx.setTransform(ctx.getTransform());
+        backCtx.font = ctx.font;
+        backCtx.textBaseline = 'top';
+        const write = (col, row, char, alpha, fill) => {
+          backCtx.fillStyle = fill;
+          backCtx.globalAlpha = alpha;
+          backCtx.fillText(char, left + col * cw, top + row * ch);
+        };
+        for (let row = phase; row < rows; row += every) {
+          backCtx.clearRect(0, top + row * ch, width, ch);
+          ground.fill(0, row * cols * 3, (row + 1) * cols * 3);
+        }
+
+        // 启明星与繁星
+        for (let row = phase; row < Math.min(rows, horizon - 0.5); row += every) {
+          for (let col = 0; col < cols; col++) {
+            const h = hash(col, row);
+            if (h > 0.986) {
+              write(col, row, h > 0.996 ? '+' : '.', 0.35 + 0.55 * Math.abs(Math.sin(t * 0.8 + h * 700)), '#fff1d0');
+            }
+          }
+        }
+
+        // 证悟后的地面金光波纹
+        const ringAge = t - HALO_AT;
+        for (let row = phase; row < rows; row += every) {
+          if (row < horizon + 0.5) continue;
+          const up = (midY - row - 0.5) / perRow;
+          const k = (EYE * sp + LOOK) / (EYE * sp - up * cp);
+          const depthZ = -up * k * sp + EYE * (1 - k) * cp;
+          for (let col = 0; col < cols; col++) {
+            const wx = ((col + 0.5 - midX) / perCol) * k;
+            const r = Math.hypot(wx, depthZ);
+            const pool = lit * Math.exp(-r * r * 0.34);
+            const wave = ringAge > 0 && ringAge < 4.5 ? Math.exp(-ringAge * 0.8) * Math.exp(-(((r - ringAge * 1.1) / 0.16) ** 2)) : 0;
+            const value = 0.08 + 0.2 * noise(wx * 2.1 + 12, depthZ * 2.1 + 12) + 0.8 * pool + 0.85 * wave;
+            if (hash(col, row) > value * 1.45 + 0.04) continue;
+            const q = clamp(value);
+            const warm = clamp(pool * 1.7 + wave);
+            write(col, row, '.-~=+#%'[Math.min(6, Math.floor(q * 7))], 0.24 + 0.72 * q, color(120 + 135 * warm, 130 + 75 * warm, 185 - 90 * warm));
+            if (value > 0.28) {
+              const o = (row * cols + col) * 3, glare = (value - 0.28) * 0.35;
+              ground[o] = (120 + 135 * warm) * glare;
+              ground[o + 1] = (130 + 75 * warm) * glare;
+              ground[o + 2] = (185 - 90 * warm) * glare;
+            }
+          }
+        }
+
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.globalAlpha = 1;
+        ctx.drawImage(grid.back, 0, 0);
+        ctx.restore();
+
+        // 计算发光缓冲（佛陀金身、头光、地面光池）
+        for (let index = 0; index < cols * rows; index++) {
+          const n = sum[index * 5 + 4];
+          if (!n) {
+            const o = index * 3;
+            if (ground[o + 1]) shine(index, ground[o], ground[o + 1], ground[o + 2], 1);
+            continue;
+          }
+          const kind = material[index];
+          const own = kind === HALO ? 0.14 : kind === GOLD_BODY ? 0.08 + 0.1 * lit : kind === LOTUS ? 0.22 : kind === LEAF ? 0.14 : 0.1;
+          shine(index, sum[index * 5] / n, sum[index * 5 + 1] / n, sum[index * 5 + 2] / n, own);
+        }
+
+        // 双层辉光渲染
+        const pixels = grid.image.data;
+        for (let i = 0, o = 0; i < light.length; i += 3, o += 4) {
+          const peak = Math.max(light[i], light[i + 1], light[i + 2]);
+          const k = peak > 255 ? 255 / peak : 1;
+          pixels[o] = light[i] * k; pixels[o + 1] = light[i + 1] * k; pixels[o + 2] = light[i + 2] * k;
+          pixels[o + 3] = peak > 0 ? 255 : 0;
+        }
+        grid.ctx.putImageData(grid.image, 0, 0);
+        grid.wideCtx.clearRect(0, 0, grid.wide.width, grid.wide.height);
+        grid.wideCtx.drawImage(grid.canvas, 0, 0, grid.wide.width, grid.wide.height);
+
+        ctx.save();
+        ctx.fillStyle = 'rgb(6 9 18 / 0.88)';
+        for (let row = 0; row < rows; row++) {
+          for (let col = 0, start = -1; col <= cols; col++) {
+            const solid = col < cols && depth[row * cols + col] > -Infinity;
+            if (solid && start < 0) start = col;
+            if (!solid && start >= 0) {
+              ctx.fillRect(left + start * cw, top + row * ch, (col - start) * cw, ch);
+              start = -1;
+            }
+          }
+        }
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.globalAlpha = 0.3;
+        ctx.drawImage(grid.canvas, left, top, cols * cw, rows * ch);
+        ctx.globalAlpha = 0.42;
+        ctx.drawImage(grid.wide, left, top, cols * cw, rows * ch);
+        ctx.restore();
+
+        // 佛光：眉间白毫先亮 → 周身柔光 → 彩色光环向外舒展
+        const ease3 = (v) => { const k = clamp(v); return k * k * (3 - 2 * k); };
+        const spark = ease3((t - HALO_AT + 0.6) / 0.8);
+        const body = ease3((t - LIGHT_AT) / 1.6);
+        const spread = ease3((t - LIGHT_AT - 0.5) / 3.2);
+        // 呼吸：约 6 秒一息；动态效果减弱时静止
+        const tide = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : t;
+        const inhale = 0.5 - 0.5 * Math.cos((TAU * tide) / 6);
+        const breath = 0.97 + 0.06 * inhale;
+        // 水波：两组波长略异的涟漪向外行进、相互干涉（0 为影，1 为光）
+        const wave = (d) => clamp(0.5 + 0.34 * Math.sin(TAU * (d * 3.4 - tide / 3)) + 0.16 * Math.sin(TAU * (d * 5.3 - tide / 2.2))) ** 2;
+        const lx = left + midX * cw;
+        const at = (h) => top + midY * ch - (h - LOOK) * unit;
+        const glow = (h, rx, ry, stops, alpha, mode = 'lighter') => {
+          if (alpha <= 0) return;
+          ctx.save();
+          ctx.globalCompositeOperation = mode;
+          ctx.globalAlpha = alpha;
+          ctx.translate(lx, at(h));
+          ctx.scale(rx * unit, ry * unit);
+          const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+          for (const [o, c] of stops) g.addColorStop(o, c);
+          ctx.fillStyle = g;
+          ctx.fillRect(-1, -1, 2, 2);
+          ctx.restore();
+        };
+        const clear = 'rgb(0 0 0 / 0)';
+        // 外层七彩光晕（中心透明，不冲淡面容与双手）
+        const R = (0.5 + 1.25 * spread) * breath;
+        const hues = [[255, 214, 130], [240, 150, 185], [100, 205, 205], [145, 115, 230]];
+        const ripples = Array.from({ length: 49 }, (_, i) => {
+          const o = i / 48;
+          const x = clamp((o - 0.3) / 0.7) * 2.999, j = Math.floor(x), f = x - j;
+          const c = hues[j].map((v, k) => Math.round(v + (hues[j + 1][k] - v) * f));
+          const fade = clamp((o - 0.28) / 0.14) * clamp((1 - o) / 0.35);
+          return [o, `rgb(${c.join(' ')} / ${(fade * (0.03 + 0.3 * wave(o * R))).toFixed(3)})`];
+        });
+        glow(0.95, R, R * 1.08, ripples, spread * (0.75 + 0.25 * inhale));
+        // 白毫一点
+        glow(1.39, 0.16 + 0.3 * body, 0.16 + 0.3 * body, [[0, 'rgb(255 255 245 / 0.8)'], [0.25, 'rgb(255 235 180 / 0.3)'], [1, clear]], spark * (1 - body));
+        glow(0.9, 0.7, 0.86, [[0, 'rgb(8 9 22 / 0.86)'], [0.62, 'rgb(8 9 22 / 0.74)'], [1, clear]], body, 'source-over');
+        // 稀疏的光环字符，只落在空白处
+        if (spread > 0) {
+          [['255 214 130', 0.9], ['240 150 185', 1.15], ['120 205 215', 1.4]].forEach(([rgb, base], k) => {
+            const r = base * spread * breath, n = 70 + k * 16;
+            for (let i = 0; i < n; i++) {
+              const a = (TAU * i) / n + t * 0.04 * (k % 2 ? -1 : 1);
+              const col = Math.floor(midX + Math.cos(a) * r * perCol);
+              const row = Math.floor(midY - (0.95 - LOOK + Math.sin(a) * r * 1.08) * perRow);
+              if (col < 0 || row < 0 || col >= cols || row >= rows || sum[(row * cols + col) * 5 + 4]) continue;
+              const w = wave(r);
+              put(col, row, w < 0.35 ? '·' : i % 7 ? '∙' : '✦', (0.12 + 0.6 * w - k * 0.04) * spread, `rgb(${rgb})`);
+            }
+          });
+          ctx.globalAlpha = 1;
+        }
+
+        // 绘制主体字符
+        const gain = 0.92 + 0.12 * lit;
+        for (let row = 0; row < rows; row++) {
+          for (let col = 0; col < cols; col++) {
+            const index = row * cols + col, o = index * 5, n = sum[o + 4];
+            if (!n) continue;
+            let level = sum[o + 3] / n;
+            const z = depth[index];
+            const gap = material[index] === GOLD_BODY ? 0.07 : 0.14;
+            if ((col > 0 && depth[index - 1] - z > gap) || (row > 0 && depth[index - cols] - z > gap)) level *= 0.68;
+            const ramp = GLYPHS[material[index]];
+            const char = ramp[Math.min(ramp.length - 1, Math.floor(clamp(level * 0.86 + (hash(col, row) - 0.5) * 0.2) * ramp.length))];
+            const k = (0.32 + 0.92 * level) * gain;
+            put(col, row, char, 1, color((sum[o] / n) * k + 5, (sum[o + 1] / n) * k + 5, (sum[o + 2] / n) * k + 5));
+          }
+        }
+
+        // 证悟瞬间扩散的金色微粒
+        const burst = t - HALO_AT;
+        if (burst > 0 && burst < 3.0) {
+          const push = (1 - Math.exp(-burst * 2.2)) * 1.15;
+          for (const spk of scene.sparks) {
+            const leftS = 1 - burst / spk.life;
+            if (leftS <= 0) continue;
+            const wx = spk.x * spk.pace * push;
+            const wy = 1.32 + spk.y * spk.pace * push - LOOK;
+            const wz = spk.z * spk.pace * push;
+            const vz = wy * sp + wz * cp, p = EYE / (EYE - vz);
+            const col = Math.floor(midX + wx * p * perCol);
+            const row = Math.floor(midY - (wy * cp - wz * sp) * p * perRow);
+            if (col >= 0 && row >= 0 && col < cols && row < rows) {
+              put(col, row, leftS > 0.65 ? '*' : '.', leftS, '#ffe29c');
+            }
+          }
+        }
+
+        // 飘落的金色菩提叶与花瓣
+        const petalCount = Math.round(cols * rows * 0.008 * config.petals);
+        for (let i = 0; i < petalCount; i++) {
+          const near = hash(i, 3);
+          const fall = hash(i, 5) * rows + elapsed * config.speed * (0.9 + near * 2.2);
+          const drift = Math.sin(elapsed * 0.7 + i) * 2.2 + state.turn * near * 5;
+          const col = Math.floor((((hash(i, 7) * cols + drift) % cols) + cols) % cols);
+          const tone = i % 3 === 0 ? '#ffd884' : i % 3 === 1 ? '#f4b6cf' : '#c8f0d2';
+          put(col, Math.floor(fall % rows), near > 0.8 ? '*' : near > 0.45 ? '+' : '.', 0.25 + 0.55 * near, tone);
+        }
+
+        // 底部标题文字
+        if (words && t > MESSAGE_AT) {
+          const type = Math.min(unit * 0.21, (width * 0.88) / Math.max(1, words.length) / 0.68);
+          const line = Math.min(midY * ch + unit * 1.48, height - type * 0.9);
+          ctx.save();
+          ctx.font = ctx.font.replace(/^.*?[\d.]+px/, `600 ${type}px`);
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          [...words].forEach((char, i) => {
+            const age = t - MESSAGE_AT - i * 0.08;
+            if (age < 0 || char === ' ') return;
+            const alpha = clamp(age * 1.8);
+            const x = width / 2 + (i - (words.length - 1) / 2) * type * 0.68;
+            ctx.globalAlpha = alpha;
+            ctx.fillStyle = color(255, 224, 150);
+            ctx.fillText(char, x, line);
+          });
+          ctx.restore();
+        }
+
+        rafId = requestAnimationFrame(tick);
+      }
+
+      if (!paused) rafId = requestAnimationFrame(tick);
+
+      // 返回销毁接口，允许宿主页面安全卸载或重新挂载场景。
+      return () => {
+        if (disposed) return;
+        disposed = true;
+        if (rafId) cancelAnimationFrame(rafId);
+        rafId = 0;
+        canvas.removeEventListener('pointermove', onMove);
+        canvas.removeEventListener('pointerleave', onLeave);
+        canvas.removeEventListener('pointerdown', onDown);
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      };
+    }
+
+    const disposeBodhiScene = mountBodhiScene(document.getElementById('scene'), {
+      cellSize: 6,
+      message: "Buddha's Enlightenment",
+      interactive: true,
+    });
+  </script>
+</body>
+</html>
